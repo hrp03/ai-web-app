@@ -1,0 +1,485 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Three.js Gulmohar Garden</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; }
+    body { background: #77bce8; font-family: system-ui, -apple-system, sans-serif; }
+    canvas { display: block; }
+    #help {
+      position: fixed; left: 18px; bottom: 18px; z-index: 10;
+      color: white; background: rgba(20, 42, 28, 0.72);
+      border: 1px solid rgba(255,255,255,.18); border-radius: 12px;
+      padding: 9px 12px; font-size: 13px; line-height: 1.45;
+      backdrop-filter: blur(7px); user-select: none;
+      box-shadow: 0 8px 25px rgba(0,0,0,.12);
+    }
+    #help b { color: #ffd76b; }
+  </style>
+</head>
+<body>
+  <div id="help"><b>WASD / Arrow keys</b> — walk<br><b>Mouse drag</b> — orbit &nbsp; <b>Wheel</b> — zoom</div>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.160.1/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.1/examples/jsm/"
+      }
+    }
+  </script>
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+    const scene = new THREE.Scene();
+    scene.fog = new THREE.FogExp2(0xbad8ef, 0.012);
+
+    const camera = new THREE.PerspectiveCamera(50, innerWidth / innerHeight, 0.1, 260);
+    camera.position.set(10, 8, 14);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(innerWidth, innerHeight);
+    renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.05;
+    document.body.prepend(renderer.domElement);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.07;
+    controls.enablePan = false;
+    controls.minDistance = 4;
+    controls.maxDistance = 28;
+    controls.maxPolarAngle = Math.PI * 0.48;
+    controls.target.set(0, 1.1, 0);
+
+    // Bright sky with a smooth horizon gradient.
+    const sky = new THREE.Mesh(
+      new THREE.SphereGeometry(180, 32, 20),
+      new THREE.ShaderMaterial({
+        side: THREE.BackSide,
+        depthWrite: false,
+        uniforms: {
+          topColor: { value: new THREE.Color(0x69b7ed) },
+          horizonColor: { value: new THREE.Color(0xd9eff4) },
+          bottomColor: { value: new THREE.Color(0xfff1c4) }
+        },
+        vertexShader: `
+          varying vec3 vWorldPosition;
+          void main() {
+            vec4 worldPosition = modelMatrix * vec4(position, 1.0);
+            vWorldPosition = worldPosition.xyz;
+            gl_Position = projectionMatrix * viewMatrix * worldPosition;
+          }`,
+        fragmentShader: `
+          uniform vec3 topColor;
+          uniform vec3 horizonColor;
+          uniform vec3 bottomColor;
+          varying vec3 vWorldPosition;
+          void main() {
+            float h = normalize(vWorldPosition).y;
+            vec3 c = mix(horizonColor, topColor, smoothstep(0.05, 0.72, h));
+            c = mix(bottomColor, c, smoothstep(-0.22, 0.12, h));
+            gl_FragColor = vec4(c, 1.0);
+          }`
+      })
+    );
+    scene.add(sky);
+
+    scene.add(new THREE.HemisphereLight(0xbfe8ff, 0x55752f, 2.1));
+    const sun = new THREE.DirectionalLight(0xffdfa0, 3.4);
+    sun.position.set(-25, 38, 18);
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(2048, 2048);
+    sun.shadow.camera.left = -34;
+    sun.shadow.camera.right = 34;
+    sun.shadow.camera.top = 34;
+    sun.shadow.camera.bottom = -34;
+    sun.shadow.camera.near = 1;
+    sun.shadow.camera.far = 100;
+    sun.shadow.bias = -0.0002;
+    scene.add(sun);
+
+    // Ground and subtle mowing bands.
+    const ground = new THREE.Mesh(
+      new THREE.CircleGeometry(44, 96),
+      new THREE.MeshStandardMaterial({ color: 0x668f32, roughness: 1 })
+    );
+    ground.rotation.x = -Math.PI / 2;
+    ground.receiveShadow = true;
+    scene.add(ground);
+
+    const mowingTexture = (() => {
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 512;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#759d3d';
+      ctx.fillRect(0, 0, 512, 512);
+      for (let i = 0; i < 512; i += 64) {
+        ctx.fillStyle = i % 128 === 0 ? '#82a94a' : '#6b9436';
+        ctx.fillRect(i, 0, 32, 512);
+      }
+      const tex = new THREE.CanvasTexture(canvas);
+      tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+      tex.repeat.set(12, 12);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      return tex;
+    })();
+    ground.material.map = mowingTexture;
+    ground.material.needsUpdate = true;
+
+    // Dense instanced grass with a small wind vertex deformation.
+    const grassCount = 18000;
+    const grassGeometry = new THREE.PlaneGeometry(0.055, 0.58, 1, 3);
+    grassGeometry.translate(0, 0.29, 0);
+    const grassMaterial = new THREE.ShaderMaterial({
+      side: THREE.DoubleSide,
+      uniforms: { time: { value: 0 } },
+      vertexShader: `
+        uniform float time;
+        varying float vShade;
+        void main() {
+          vec4 world = instanceMatrix * vec4(position, 1.0);
+          float heightFactor = position.y / 0.58;
+          float sway = sin(time * 1.7 + world.x * 0.8 + world.z * 0.65) * 0.045 * heightFactor;
+          world.x += sway;
+          world.z += cos(time * 1.25 + world.z) * 0.025 * heightFactor;
+          vShade = heightFactor;
+          gl_Position = projectionMatrix * viewMatrix * world;
+        }`,
+      fragmentShader: `
+        varying float vShade;
+        void main() {
+          vec3 dark = vec3(0.18, 0.34, 0.08);
+          vec3 light = vec3(0.52, 0.70, 0.16);
+          gl_FragColor = vec4(mix(dark, light, vShade), 1.0);
+        }`
+    });
+    const grass = new THREE.InstancedMesh(grassGeometry, grassMaterial, grassCount);
+    grass.receiveShadow = true;
+    const dummy = new THREE.Object3D();
+    for (let i = 0; i < grassCount; i++) {
+      const r = 5 + Math.sqrt(Math.random()) * 36;
+      const a = Math.random() * Math.PI * 2;
+      dummy.position.set(Math.cos(a) * r, 0.01, Math.sin(a) * r);
+      dummy.rotation.y = Math.random() * Math.PI;
+      const s = 0.55 + Math.random() * 1.05;
+      dummy.scale.set(s, s * (0.75 + Math.random() * 0.7), s);
+      dummy.updateMatrix();
+      grass.setMatrixAt(i, dummy.matrix);
+    }
+    scene.add(grass);
+
+    // Colorful flower beds made from instanced stems and blossoms.
+    const flowerColors = [0xff4f67, 0xffd447, 0xff8a38, 0xf5a6d7, 0x8f83dc, 0xf7f1ae, 0xffffff];
+    const flowerCount = 1300;
+    const stemGeo = new THREE.CylinderGeometry(0.018, 0.022, 0.42, 5);
+    stemGeo.translate(0, 0.21, 0);
+    const stems = new THREE.InstancedMesh(stemGeo, new THREE.MeshStandardMaterial({ color: 0x3d7428, roughness: 0.9 }), flowerCount);
+    stems.castShadow = true;
+    stems.receiveShadow = true;
+
+    const blossomGeo = new THREE.IcosahedronGeometry(0.11, 1);
+    const blossoms = new THREE.InstancedMesh(blossomGeo, new THREE.MeshStandardMaterial({ roughness: 0.72 }), flowerCount);
+    blossoms.castShadow = true;
+    const bedCenters = [
+      [-7, 4], [7, 7], [-10, -9], [11, -8], [2, 14], [-14, 12], [14, 1]
+    ];
+    for (let i = 0; i < flowerCount; i++) {
+      let x, z;
+      if (i < flowerCount * 0.72) {
+        const bed = bedCenters[i % bedCenters.length];
+        const a = Math.random() * Math.PI * 2;
+        const r = Math.sqrt(Math.random()) * 3.2;
+        x = bed[0] + Math.cos(a) * r;
+        z = bed[1] + Math.sin(a) * r;
+      } else {
+        const a = Math.random() * Math.PI * 2;
+        const r = 8 + Math.random() * 31;
+        x = Math.cos(a) * r;
+        z = Math.sin(a) * r;
+      }
+      const height = 0.78 + Math.random() * 0.45;
+      dummy.position.set(x, 0, z);
+      dummy.rotation.set(0, Math.random() * Math.PI * 2, (Math.random() - 0.5) * 0.12);
+      dummy.scale.set(1, height, 1);
+      dummy.updateMatrix();
+      stems.setMatrixAt(i, dummy.matrix);
+
+      dummy.position.set(x, height * 0.42, z);
+      dummy.rotation.set(0, Math.random() * Math.PI * 2, 0);
+      const flowerScale = 0.75 + Math.random() * 0.7;
+      dummy.scale.set(flowerScale, flowerScale * 0.55, flowerScale);
+      dummy.updateMatrix();
+      blossoms.setMatrixAt(i, dummy.matrix);
+      blossoms.setColorAt(i, new THREE.Color(flowerColors[Math.floor(Math.random() * flowerColors.length)]));
+    }
+    scene.add(stems, blossoms);
+
+    function cylinderBetween(a, b, radiusA, radiusB, material, radialSegments = 8) {
+      const mid = a.clone().add(b).multiplyScalar(0.5);
+      const length = a.distanceTo(b);
+      const geo = new THREE.CylinderGeometry(radiusB, radiusA, length, radialSegments, 1);
+      const mesh = new THREE.Mesh(geo, material);
+      mesh.position.copy(mid);
+      mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), b.clone().sub(a).normalize());
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      return mesh;
+    }
+
+    // Detailed Gulmohar tree.
+    const tree = new THREE.Group();
+    tree.position.set(-1.5, 0, -3);
+    scene.add(tree);
+    const bark = new THREE.MeshStandardMaterial({ color: 0x6c4930, roughness: 0.95 });
+    const trunk = cylinderBetween(new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, 5.8, 0), 0.82, 0.48, bark, 12);
+    tree.add(trunk);
+
+    const branchRoots = [
+      [0, 3.6, 0, 5.5, 1.1, 0], [0, 4.1, 0, -4.8, 1.7, 1.5],
+      [0, 4.0, 0, 2.2, 2.3, 5.0], [0, 4.2, 0, -1.3, 2.7, -5.2],
+      [0, 3.8, 0, 5.0, 1.4, -3.1], [0, 3.9, 0, -5.2, 1.5, -2.0]
+    ];
+    const canopyPoints = [];
+    for (const values of branchRoots) {
+      const base = new THREE.Vector3(values[0], values[1], values[2]);
+      const end = new THREE.Vector3(values[3], values[4], values[5]);
+      const bend = base.clone().lerp(end, 0.55);
+      bend.y += 1.2;
+      tree.add(cylinderBetween(base, bend, 0.44, 0.25, bark, 9));
+      tree.add(cylinderBetween(bend, end, 0.25, 0.09, bark, 8));
+      canopyPoints.push(end.clone());
+
+      for (let k = 0; k < 4; k++) {
+        const t = 0.48 + k * 0.13;
+        const p = bend.clone().lerp(end, t);
+        const theta = k * 1.9 + values[3];
+        const twigEnd = p.clone().add(new THREE.Vector3(Math.cos(theta) * 1.5, 0.45 + k * 0.18, Math.sin(theta) * 1.5));
+        tree.add(cylinderBetween(p, twigEnd, 0.12 - k * 0.012, 0.025, bark, 6));
+        canopyPoints.push(twigEnd);
+      }
+    }
+
+    const leafGeo = new THREE.IcosahedronGeometry(0.38, 1);
+    const leafCount = 2600;
+    const leaves = new THREE.InstancedMesh(leafGeo, new THREE.MeshStandardMaterial({ color: 0x4f7e27, roughness: 0.82 }), leafCount);
+    leaves.castShadow = true;
+    leaves.receiveShadow = true;
+    for (let i = 0; i < leafCount; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const r = Math.pow(Math.random(), 0.55) * 7.4;
+      const x = Math.cos(a) * r;
+      const z = Math.sin(a) * r;
+      const umbrella = 7.0 - Math.pow(r / 7.4, 2) * 2.2;
+      const y = umbrella + (Math.random() - 0.5) * 1.15;
+      dummy.position.set(x, y, z);
+      dummy.rotation.set(Math.random() * 2, Math.random() * Math.PI * 2, Math.random() * 2);
+      const s = 0.55 + Math.random() * 0.85;
+      dummy.scale.set(s * 1.15, s * 0.55, s);
+      dummy.updateMatrix();
+      leaves.setMatrixAt(i, dummy.matrix);
+      const g = 0.42 + Math.random() * 0.18;
+      leaves.setColorAt(i, new THREE.Color().setRGB(0.18 + Math.random() * 0.10, g, 0.07 + Math.random() * 0.08));
+    }
+    tree.add(leaves);
+
+    const flowerGeo = new THREE.IcosahedronGeometry(0.16, 1);
+    const flowerCountTree = 900;
+    const treeFlowers = new THREE.InstancedMesh(flowerGeo, new THREE.MeshStandardMaterial({ color: 0xf04a19, emissive: 0x220300, roughness: 0.72 }), flowerCountTree);
+    treeFlowers.castShadow = true;
+    for (let i = 0; i < flowerCountTree; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const r = Math.pow(Math.random(), 0.6) * 7.2;
+      const x = Math.cos(a) * r;
+      const z = Math.sin(a) * r;
+      const y = 6.3 - Math.pow(r / 7.2, 2) * 1.8 + (Math.random() - 0.5) * 1.6;
+      dummy.position.set(x, y, z);
+      dummy.rotation.set(Math.random(), Math.random() * Math.PI, Math.random());
+      const s = 0.65 + Math.random() * 1.1;
+      dummy.scale.set(s, s * 0.7, s);
+      dummy.updateMatrix();
+      treeFlowers.setMatrixAt(i, dummy.matrix);
+      const palette = [0xff2f18, 0xff6a20, 0xff8c25, 0xe82312];
+      treeFlowers.setColorAt(i, new THREE.Color(palette[Math.floor(Math.random() * palette.length)]));
+    }
+    tree.add(treeFlowers);
+
+    // Stylized 8-year-old boy, built entirely from procedural meshes.
+    const boy = new THREE.Group();
+    boy.position.set(8, 0, 10);
+    scene.add(boy);
+    const skin = new THREE.MeshStandardMaterial({ color: 0xb96f45, roughness: 0.75 });
+    const shirt = new THREE.MeshStandardMaterial({ color: 0x4da2de, roughness: 0.72 });
+    const shorts = new THREE.MeshStandardMaterial({ color: 0x263f69, roughness: 0.82 });
+    const shoes = new THREE.MeshStandardMaterial({ color: 0xf5f1dc, roughness: 0.55 });
+    const hair = new THREE.MeshStandardMaterial({ color: 0x24130d, roughness: 0.9 });
+
+    const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.38, 0.72, 5, 10), shirt);
+    torso.position.y = 1.55;
+    torso.scale.z = 0.72;
+    torso.castShadow = true;
+    boy.add(torso);
+
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.42, 20, 14), skin);
+    head.position.y = 2.48;
+    head.scale.set(0.92, 1.04, 0.9);
+    head.castShadow = true;
+    boy.add(head);
+
+    const hairCap = new THREE.Mesh(new THREE.SphereGeometry(0.428, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.48), hair);
+    hairCap.position.y = 2.51;
+    hairCap.scale.set(0.94, 1.06, 0.92);
+    hairCap.castShadow = true;
+    boy.add(hairCap);
+
+    function addEye(x) {
+      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.045, 10, 8), new THREE.MeshStandardMaterial({ color: 0x21130f }));
+      eye.position.set(x, 2.51, 0.355);
+      eye.scale.z = 0.45;
+      boy.add(eye);
+    }
+    addEye(-0.14);
+    addEye(0.14);
+
+    const nose = new THREE.Mesh(new THREE.ConeGeometry(0.055, 0.11, 8), skin);
+    nose.position.set(0, 2.40, 0.39);
+    nose.rotation.x = Math.PI / 2;
+    boy.add(nose);
+
+    const smile = new THREE.Mesh(
+      new THREE.TorusGeometry(0.095, 0.012, 6, 12, Math.PI),
+      new THREE.MeshStandardMaterial({ color: 0x63352d })
+    );
+    smile.position.set(0, 2.27, 0.39);
+    smile.rotation.z = Math.PI;
+    smile.scale.x = 0.8;
+    boy.add(smile);
+
+    function makeLimb(radiusTop, radiusBottom, length, material) {
+      const limb = new THREE.Mesh(new THREE.CapsuleGeometry(radiusTop, length - radiusTop * 2, 5, 8), material);
+      limb.castShadow = true;
+      return limb;
+    }
+    const leftArm = makeLimb(0.105, 0.09, 0.86, skin);
+    const rightArm = makeLimb(0.105, 0.09, 0.86, skin);
+    leftArm.position.set(-0.47, 1.48, 0);
+    rightArm.position.set(0.47, 1.48, 0);
+    boy.add(leftArm, rightArm);
+
+    const leftLegPivot = new THREE.Group();
+    const rightLegPivot = new THREE.Group();
+    leftLegPivot.position.set(-0.20, 1.05, 0);
+    rightLegPivot.position.set(0.20, 1.05, 0);
+    boy.add(leftLegPivot, rightLegPivot);
+
+    const leftLeg = makeLimb(0.13, 0.11, 0.85, skin);
+    const rightLeg = makeLimb(0.13, 0.11, 0.85, skin);
+    leftLeg.position.y = -0.42;
+    rightLeg.position.y = -0.42;
+    leftLegPivot.add(leftLeg);
+    rightLegPivot.add(rightLeg);
+
+    const leftShort = new THREE.Mesh(new THREE.CapsuleGeometry(0.15, 0.22, 4, 8), shorts);
+    const rightShort = leftShort.clone();
+    leftShort.position.set(-0.20, 1.06, 0);
+    rightShort.position.set(0.20, 1.06, 0);
+    leftShort.castShadow = rightShort.castShadow = true;
+    boy.add(leftShort, rightShort);
+
+    const leftShoe = new THREE.Mesh(new THREE.CapsuleGeometry(0.13, 0.20, 4, 8), shoes);
+    const rightShoe = leftShoe.clone();
+    leftShoe.position.set(-0.20, 0.16, 0.10);
+    rightShoe.position.set(0.20, 0.16, 0.10);
+    leftShoe.scale.set(1, 0.48, 1.35);
+    rightShoe.scale.set(1, 0.48, 1.35);
+    leftShoe.castShadow = rightShoe.castShadow = true;
+    boy.add(leftShoe, rightShoe);
+
+    boy.rotation.y = Math.PI;
+
+    // Movement and third-person follow.
+    const keys = {};
+    addEventListener('keydown', (e) => {
+      keys[e.key.toLowerCase()] = true;
+      if (['arrowup','arrowdown','arrowleft','arrowright',' '].includes(e.key.toLowerCase())) e.preventDefault();
+    });
+    addEventListener('keyup', (e) => keys[e.key.toLowerCase()] = false);
+
+    const clock = new THREE.Clock();
+    let walkTime = 0;
+    let moving = false;
+    const cameraOffset = new THREE.Vector3(0, 4.8, 8.5);
+    let lastBoyPosition = boy.position.clone();
+
+    function animate() {
+      requestAnimationFrame(animate);
+      const dt = Math.min(clock.getDelta(), 0.05);
+      const elapsed = clock.elapsedTime;
+      grassMaterial.uniforms.time.value = elapsed;
+
+      let forward = 0, side = 0;
+      if (keys.w || keys.arrowup) forward += 1;
+      if (keys.s || keys.arrowdown) forward -= 1;
+      if (keys.a || keys.arrowleft) side -= 1;
+      if (keys.d || keys.arrowright) side += 1;
+
+      moving = forward !== 0 || side !== 0;
+      if (moving) {
+        const cameraForward = new THREE.Vector3();
+        camera.getWorldDirection(cameraForward);
+        cameraForward.y = 0;
+        cameraForward.normalize();
+        const cameraRight = new THREE.Vector3().crossVectors(cameraForward, new THREE.Vector3(0, 1, 0)).normalize();
+        const move = cameraForward.multiplyScalar(forward).add(cameraRight.multiplyScalar(-side)).normalize();
+        boy.position.addScaledVector(move, dt * 3.25);
+
+        const distFromOrigin = Math.hypot(boy.position.x, boy.position.z);
+        if (distFromOrigin > 39) {
+          boy.position.set(boy.position.x / distFromOrigin * 39, 0, boy.position.z / distFromOrigin * 39);
+        }
+        const desiredAngle = Math.atan2(move.x, move.z);
+        let angleDiff = desiredAngle - boy.rotation.y;
+        angleDiff = Math.atan2(Math.sin(angleDiff), Math.cos(angleDiff));
+        boy.rotation.y += angleDiff * Math.min(1, dt * 10);
+        walkTime += dt * 8.5;
+      }
+
+      const swing = moving ? Math.sin(walkTime) * 0.62 : 0;
+      leftLegPivot.rotation.x = swing;
+      rightLegPivot.rotation.x = -swing;
+      leftArm.rotation.x = -swing * 0.75;
+      rightArm.rotation.x = swing * 0.75;
+      leftArm.rotation.z = 0.04;
+      rightArm.rotation.z = -0.04;
+      boy.position.y = moving ? Math.abs(Math.sin(walkTime * 2)) * 0.025 : 0;
+
+      // Track the boy while preserving the player's orbit angle.
+      controls.target.lerp(new THREE.Vector3(boy.position.x, 1.25, boy.position.z), 1 - Math.pow(0.001, dt));
+
+      if (lastBoyPosition.distanceToSquared(boy.position) > 0.00001) {
+        const offset = camera.position.clone().sub(controls.target);
+        offset.y = Math.max(3.2, offset.y);
+        camera.position.lerp(controls.target.clone().add(offset), 0.08);
+        lastBoyPosition.copy(boy.position);
+      }
+
+      controls.update();
+      renderer.render(scene, camera);
+    }
+    animate();
+
+    addEventListener('resize', () => {
+      camera.aspect = innerWidth / innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(innerWidth, innerHeight);
+    });
+  </script>
+</body>
+</html>
