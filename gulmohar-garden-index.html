@@ -106,33 +106,31 @@
     sun.shadow.bias = -0.0002;
     scene.add(sun);
 
-    // Ground and subtle mowing bands.
+    const textureLoader = new THREE.TextureLoader();
+    textureLoader.setCrossOrigin('anonymous');
+    const grassTexture = textureLoader.load(
+      'https://threejs.org/examples/textures/terrain/grasslight-big.jpg',
+      (tex) => {
+        tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+      }
+    );
+    grassTexture.wrapS = grassTexture.wrapT = THREE.RepeatWrapping;
+    grassTexture.repeat.set(18, 18);
+    grassTexture.colorSpace = THREE.SRGBColorSpace;
+
+    // Ground with a real grass photographic texture beneath the blades.
     const ground = new THREE.Mesh(
       new THREE.CircleGeometry(44, 96),
-      new THREE.MeshStandardMaterial({ color: 0x668f32, roughness: 1 })
+      new THREE.MeshStandardMaterial({
+        color: 0xd1df9a,
+        map: grassTexture,
+        roughness: 0.96,
+        roughnessMap: grassTexture
+      })
     );
     ground.rotation.x = -Math.PI / 2;
     ground.receiveShadow = true;
     scene.add(ground);
-
-    const mowingTexture = (() => {
-      const canvas = document.createElement('canvas');
-      canvas.width = canvas.height = 512;
-      const ctx = canvas.getContext('2d');
-      ctx.fillStyle = '#759d3d';
-      ctx.fillRect(0, 0, 512, 512);
-      for (let i = 0; i < 512; i += 64) {
-        ctx.fillStyle = i % 128 === 0 ? '#82a94a' : '#6b9436';
-        ctx.fillRect(i, 0, 32, 512);
-      }
-      const tex = new THREE.CanvasTexture(canvas);
-      tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-      tex.repeat.set(12, 12);
-      tex.colorSpace = THREE.SRGBColorSpace;
-      return tex;
-    })();
-    ground.material.map = mowingTexture;
-    ground.material.needsUpdate = true;
 
     // Dense instanced grass with a small wind vertex deformation.
     const grassCount = 18000;
@@ -140,25 +138,34 @@
     grassGeometry.translate(0, 0.29, 0);
     const grassMaterial = new THREE.ShaderMaterial({
       side: THREE.DoubleSide,
-      uniforms: { time: { value: 0 } },
+      uniforms: {
+        time: { value: 0 },
+        grassMap: { value: grassTexture }
+      },
       vertexShader: `
         uniform float time;
         varying float vShade;
+        varying vec2 vUv;
         void main() {
           vec4 world = instanceMatrix * vec4(position, 1.0);
           float heightFactor = position.y / 0.58;
-          float sway = sin(time * 1.7 + world.x * 0.8 + world.z * 0.65) * 0.045 * heightFactor;
+          float sway = sin(time * 1.7 + world.x * 0.8 + world.z * 0.65) * 0.065 * heightFactor;
           world.x += sway;
-          world.z += cos(time * 1.25 + world.z) * 0.025 * heightFactor;
+          world.z += cos(time * 1.25 + world.z) * 0.038 * heightFactor;
           vShade = heightFactor;
+          vUv = uv;
           gl_Position = projectionMatrix * viewMatrix * world;
         }`,
       fragmentShader: `
         varying float vShade;
+        varying vec2 vUv;
+        uniform sampler2D grassMap;
         void main() {
-          vec3 dark = vec3(0.18, 0.34, 0.08);
-          vec3 light = vec3(0.52, 0.70, 0.16);
-          gl_FragColor = vec4(mix(dark, light, vShade), 1.0);
+          vec3 dark = vec3(0.12, 0.28, 0.035);
+          vec3 light = vec3(0.48, 0.68, 0.12);
+          vec3 blade = mix(dark, light, vShade);
+          vec3 textureTone = texture2D(grassMap, vUv * 3.0).rgb;
+          gl_FragColor = vec4(blade * mix(textureTone * 1.35, vec3(1.0), 0.28), 1.0);
         }`
     });
     const grass = new THREE.InstancedMesh(grassGeometry, grassMaterial, grassCount);
@@ -437,7 +444,7 @@
         cameraForward.y = 0;
         cameraForward.normalize();
         const cameraRight = new THREE.Vector3().crossVectors(cameraForward, new THREE.Vector3(0, 1, 0)).normalize();
-        const move = cameraForward.multiplyScalar(forward).add(cameraRight.multiplyScalar(-side)).normalize();
+        const move = cameraForward.multiplyScalar(forward).add(cameraRight.multiplyScalar(side)).normalize();
         boy.position.addScaledVector(move, dt * 3.25);
 
         const distFromOrigin = Math.hypot(boy.position.x, boy.position.z);
